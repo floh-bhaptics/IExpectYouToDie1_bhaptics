@@ -1,0 +1,82 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    I Expect You To Die is a Mono game, so this targets .NET Framework (not net6 / Il2Cpp like Gunman Contracts).
+    Adjust GameDir if the game lives somewhere else.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net472</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <PlatformTarget>AnyCPU</PlatformTarget>
+    <AssemblyName>IExpectYouToDie_bhaptics</AssemblyName>
+    <RootNamespace>IExpectYouToDie_bhaptics</RootNamespace>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+
+    <GameDir>F:\SteamLibrary\steamapps\common\I Expect You To Die</GameDir>
+    <GameModsDir>$(GameDir)\Mods\</GameModsDir>
+    <ManagedDir>$(GameDir)\IEYTD_Data\Managed</ManagedDir>
+    <MelonDir>$(GameDir)\MelonLoader\net35</MelonDir>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Reference Include="0Harmony">
+      <HintPath>$(MelonDir)\0Harmony.dll</HintPath>
+      <Private>False</Private>
+    </Reference>
+    <Reference Include="MelonLoader">
+      <HintPath>$(MelonDir)\MelonLoader.dll</HintPath>
+      <Private>False</Private>
+    </Reference>
+    <Reference Include="Assembly-CSharp">
+      <HintPath>$(ManagedDir)\Assembly-CSharp.dll</HintPath>
+      <Private>False</Private>
+    </Reference>
+    <Reference Include="UnityEngine">
+      <HintPath>$(ManagedDir)\UnityEngine.dll</HintPath>
+      <Private>False</Private>
+    </Reference>
+    <Reference Include="UnityEngine.CoreModule">
+      <HintPath>$(ManagedDir)\UnityEngine.CoreModule.dll</HintPath>
+      <Private>False</Private>
+    </Reference>
+    <Reference Include="UnityEngine.AnimationModule">
+      <HintPath>$(ManagedDir)\UnityEngine.AnimationModule.dll</HintPath>
+      <Private>False</Private>
+    </Reference>
+    <Reference Include="UnityEngine.PhysicsModule">
+      <HintPath>$(ManagedDir)\UnityEngine.PhysicsModule.dll</HintPath>
+      <Private>False</Private>
+    </Reference>
+    <Reference Include="Bhaptics.Tact">
+      <HintPath>Bhaptics.Tact.dll</HintPath>
+      <Private>True</Private>
+    </Reference>
+  </ItemGroup>
+
+  <!-- Files that go into the Mods folder / the release ZIP -->
+  <ItemGroup>
+    <ModFiles Include="$(MSBuildProjectDirectory)\bhaptics_library.dll" />
+  </ItemGroup>
+
+  <Target Name="PostBuild" AfterTargets="PostBuildEvent">
+    <ItemGroup>
+      <ModFiles Include="$(TargetPath);$(TargetDir)Bhaptics.Tact.dll" />
+    </ItemGroup>
+
+    <!-- 1. Copy the DLLs into the game's Mods folder -->
+    <Copy SourceFiles="@(ModFiles)" DestinationFolder="$(GameModsDir)" SkipUnchangedFiles="false" Condition="Exists('$(GameModsDir)')" />
+    <Message Importance="high" Text="Copied mod DLLs to $(GameModsDir)" Condition="Exists('$(GameModsDir)')" />
+    <Warning Text="Mods folder not found, skipped copy: $(GameModsDir)" Condition="!Exists('$(GameModsDir)')" />
+
+    <!-- 2. Create the release ZIP (DLLs at the root, unzip straight into Mods) -->
+    <RemoveDir Directories="$(TargetDir)zip" />
+    <Copy SourceFiles="@(ModFiles)" DestinationFolder="$(TargetDir)zip" />
+    <MakeDir Directories="$(MSBuildProjectDirectory)\Releases" />
+    <ZipDirectory SourceDirectory="$(TargetDir)zip" DestinationFile="$(MSBuildProjectDirectory)\Releases\$(AssemblyName).zip" Overwrite="true" />
+    <Message Importance="high" Text="Created $(MSBuildProjectDirectory)\Releases\$(AssemblyName).zip" />
+  </Target>
+
+</Project>
