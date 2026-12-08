@@ -7,25 +7,29 @@ using System.Collections.Generic;
 using System.Reflection;
 using UnityEngine;
 using UnityEngine.Events;
+using Il2CppInterop.Runtime;
 
-using SchellGames.Spectre.Assets.Scripts.InputManagement;
-using SchellGames.Spectre.Assets.Scripts.Interactables;
-using SchellGames.Spectre.Assets.Scripts.Interactables.Player;
-using SchellGames.Spectre.Assets.Scripts.Interactables.Player.States;
-using SchellGames.Spectre.Assets.Scripts.Interactables.Player.States.Data;
-using SchellGames.Spectre.Assets.Scripts.Interactables.Properties;
-using SchellGames.Spectre.Assets.Scripts.Interactables.SharedStates;
-using SchellGames.Spectre.Assets.Scripts.Interactables.CarLevel.Cannon;
-using SchellGames.Spectre.Assets.Scripts.Interactables.CarLevel.PlaneHull;
-using SchellGames.Spectre.Assets.Scripts.Interactables.SubLevel.FlareGun;
-using SchellGames.Spectre.Assets.Scripts.Interactables.WindowLevel.VirusVat;
-using SchellGames.Spectre.Assets.Scripts.Interactables.WindowLevel.BreakableWindow;
-using SchellGames.Spectre.Assets.Scripts.Interactables.HunterLodgeLevel.CrossbowBear;
-using SchellGames.Spectre.Assets.Scripts.Interactables.TrainLevel.ArmoredCarAssassin;
-using SchellGames.Spectre.Assets.Scripts.Interactables.TrainLevel.PlaneAssassin;
-using SchellGames.Spectre.Assets.Scripts.Interactables.SpaceLevel;
-using SchellGames.Spectre.Assets.Scripts.Levels;
-using SG.GlobalEvents;
+using Il2CppSchellGames.Spectre.Assets.Scripts.InputManagement;
+using Il2CppSchellGames.Spectre.Assets.Scripts.Interactables;
+using Il2CppSchellGames.Spectre.Assets.Scripts.Interactables.Player;
+using Il2CppSchellGames.Spectre.Assets.Scripts.Interactables.Player.States;
+using Il2CppSchellGames.Spectre.Assets.Scripts.Interactables.Player.States.Data;
+using Il2CppSchellGames.Spectre.Assets.Scripts.Interactables.Properties;
+using Il2CppSchellGames.Spectre.Assets.Scripts.Interactables.SharedStates;
+using Il2CppSchellGames.Spectre.Assets.Scripts.Interactables.CarLevel.Cannon;
+using Il2CppSchellGames.Spectre.Assets.Scripts.Interactables.CarLevel.GearShifterStates;
+using Il2CppSchellGames.Spectre.Assets.Scripts.Interactables.CarLevel.GasPedal;
+using Il2CppSchellGames.Spectre.Assets.Scripts.Interactables.CarLevel.CarEngine;
+using Il2CppSchellGames.Spectre.Assets.Scripts.Interactables.CarLevel.PlaneHull;
+using Il2CppSchellGames.Spectre.Assets.Scripts.Interactables.SubLevel.FlareGun;
+using Il2CppSchellGames.Spectre.Assets.Scripts.Interactables.WindowLevel.VirusVat;
+using Il2CppSchellGames.Spectre.Assets.Scripts.Interactables.WindowLevel.BreakableWindow;
+using Il2CppSchellGames.Spectre.Assets.Scripts.Interactables.HunterLodgeLevel.CrossbowBear;
+using Il2CppSchellGames.Spectre.Assets.Scripts.Interactables.TrainLevel.ArmoredCarAssassin;
+using Il2CppSchellGames.Spectre.Assets.Scripts.Interactables.TrainLevel.PlaneAssassin;
+using Il2CppSchellGames.Spectre.Assets.Scripts.Interactables.SpaceLevel;
+using Il2CppSchellGames.Spectre.Assets.Scripts.Levels;
+using Il2CppSG.GlobalEvents;
 
 [assembly: MelonInfo(typeof(IExpectYouToDie_bhaptics.IExpectYouToDie_bhaptics), "IExpectYouToDie_bhaptics", "1.0.0", "Florian Fahrenberger")]
 [assembly: MelonGame("Schell Games", "IEYTD")]
@@ -205,13 +209,9 @@ namespace IExpectYouToDie_bhaptics
             public static void Prefix(FlareGunState __instance, VRInput vrInput) => GunFire(__instance, vrInput);
         }
 
-        [HarmonyPatch]
+        [HarmonyPatch(typeof(SwitchBladeState), "Use")]
         public class bhaptics_SwitchBlade
         {
-            // SwitchBladeState isn't public, so it is resolved by name
-            public static MethodBase TargetMethod()
-                => AccessTools.Method("SchellGames.Spectre.Assets.Scripts.Interactables.SharedStates.SwitchBladeState:Use");
-
             [HarmonyPostfix]
             public static void Postfix(VRInput vrInput) => ArmVibrate(!IsLeft(vrInput));
         }
@@ -229,7 +229,7 @@ namespace IExpectYouToDie_bhaptics
                 float duration = 1.0f;
                 try
                 {
-                    var data = Traverse.Create(__instance).Field("_data").GetValue<PlayerAliveStateData>();
+                    var data = __instance._data;
                     var curve = data.stunBlurCurve;
                     duration = curve.keys[curve.length - 1].time + 5f;
                 }
@@ -393,12 +393,9 @@ namespace IExpectYouToDie_bhaptics
 
         #region Friendly Skies (car level)
 
-        [HarmonyPatch]
+        [HarmonyPatch(typeof(GearShiftingState), "OnCompoundTriggerEnterInvoked")]
         public class bhaptics_GearChange
         {
-            public static MethodBase TargetMethod()
-                => AccessTools.Method("SchellGames.Spectre.Assets.Scripts.Interactables.CarLevel.GearShifterStates.GearShiftingState:OnCompoundTriggerEnterInvoked");
-
             [HarmonyPostfix]
             public static void Postfix(Collider collider)
             {
@@ -413,9 +410,8 @@ namespace IExpectYouToDie_bhaptics
             [HarmonyPrefix]
             public static void Prefix(Cannon __instance)
             {
-                var t = Traverse.Create(__instance);
-                var entity = t.Field("_entityToBeLaunched").GetValue<ActiveInteractableEntity>();
-                bool firing = t.Field("_firing").GetValue<bool>();
+                var entity = __instance._entityToBeLaunched;
+                bool firing = __instance._firing;
                 if (entity == null || firing) return;
                 ArmVibrate(lastRightHandObject == "Shared_Interactives_SpyCar_Cannon_FireLever");
             }
@@ -428,32 +424,23 @@ namespace IExpectYouToDie_bhaptics
             public static void Postfix() => Explode(null);
         }
 
-        [HarmonyPatch]
+        [HarmonyPatch(typeof(GasPedal), "TurnOn")]
         public class bhaptics_GasPedalOn
         {
-            public static MethodBase TargetMethod()
-                => AccessTools.Method("SchellGames.Spectre.Assets.Scripts.Interactables.CarLevel.GasPedal.GasPedal:TurnOn");
-
             [HarmonyPostfix]
             public static void Postfix() => carMoving = true;
         }
 
-        [HarmonyPatch]
+        [HarmonyPatch(typeof(GasPedal), "TurnOff")]
         public class bhaptics_GasPedalOff
         {
-            public static MethodBase TargetMethod()
-                => AccessTools.Method("SchellGames.Spectre.Assets.Scripts.Interactables.CarLevel.GasPedal.GasPedal:TurnOff");
-
             [HarmonyPostfix]
             public static void Postfix() => carMoving = false;
         }
 
-        [HarmonyPatch]
+        [HarmonyPatch(typeof(CarEngine), "PerformOnAction")]
         public class bhaptics_CarIgnition
         {
-            public static MethodBase TargetMethod()
-                => AccessTools.Method("SchellGames.Spectre.Assets.Scripts.Interactables.CarLevel.CarEngine.CarEngine:PerformOnAction");
-
             [HarmonyPostfix]
             public static void Postfix() => tactsuitVr.PlaybackHaptics("CarIgnition");
         }
@@ -468,7 +455,7 @@ namespace IExpectYouToDie_bhaptics
             [HarmonyPostfix]
             public static void Postfix(VirusRocketState __instance)
             {
-                if (Traverse.Create(__instance).Field("_virusNeutralized").GetValue<bool>())
+                if (__instance._virusNeutralized)
                     tactsuitVr.PlaybackHaptics("NeutralizeExplosion");
             }
         }
@@ -550,7 +537,7 @@ namespace IExpectYouToDie_bhaptics
                 var listener = obj.GetComponent<GlobalEventListener>();
                 var flash = obj.GetComponent<LaserBlindingFlash>();
                 if (listener == null || flash == null) return;
-                listener.Response.AddListener(new UnityAction(flash.Flash));
+                listener.Response.AddListener(DelegateSupport.ConvertDelegate<UnityAction>(new Action(flash.Flash)));
             }
             catch (Exception e) { MelonLogger.Warning("Could not set up end laser flash: " + e.Message); }
         }
