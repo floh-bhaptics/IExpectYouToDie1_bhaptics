@@ -58,9 +58,11 @@ namespace IExpectYouToDie_bhaptics
         private static readonly System.Random random = new System.Random();
         private static bool carMoving = false;
 
-        // Hands currently holding something via telekinesis
+        // Hands currently holding something via telekinesis, with the request ID of their haptic loop
         private static bool tkLeft = false;
         private static bool tkRight = false;
+        private static int tkLoopLeft = -1;
+        private static int tkLoopRight = -1;
 
         private static MelonPreferences_Entry<bool> logEvents;
 
@@ -99,14 +101,14 @@ namespace IExpectYouToDie_bhaptics
         {
             ProcessDamageHaptics();
             if (carMoving) PlayIfNotPlaying("Driving");
-            if (tkLeft) PlayTelekinesis(false);
-            if (tkRight) PlayTelekinesis(true);
         }
 
         public override void OnSceneWasInitialized(int buildIndex, string sceneName)
         {
             carMoving = false;
             tkLeft = tkRight = false;
+            StopTelekinesis(false);
+            StopTelekinesis(true);
             damageRepeats.Clear();
             tactsuitVr.StopThreads();
 
@@ -129,8 +131,9 @@ namespace IExpectYouToDie_bhaptics
 
         // Looped while a hand holds something via telekinesis. Uses Telekinesis_L/_R if they exist
         // in the bHaptics project, otherwise Trev's arm vibration at low intensity.
-        private static void PlayTelekinesis(bool isRight)
+        private static void StartTelekinesis(bool isRight)
         {
+            StopTelekinesis(isRight);
             string key = isRight ? "Telekinesis_R" : "Telekinesis_L";
             float intensity = 1.0f;
             if (!tactsuitVr.HasEvent(key))
@@ -138,15 +141,14 @@ namespace IExpectYouToDie_bhaptics
                 key = isRight ? "Vibrate_R" : "Vibrate_L";
                 intensity = 0.4f;
             }
-            // re-trigger shortly before the pattern ends, so the loop has no gap
-            if (tactsuitVr.IsPlaying(key, 50)) return;
-            tactsuitVr.PlaybackHaptics(key, intensity);
+            int id = tactsuitVr.PlayLoop(key, intensity);
+            if (isRight) tkLoopRight = id; else tkLoopLeft = id;
         }
 
         private static void StopTelekinesis(bool isRight)
         {
-            tactsuitVr.StopHapticFeedback(isRight ? "Telekinesis_R" : "Telekinesis_L");
-            tactsuitVr.StopHapticFeedback(isRight ? "Vibrate_R" : "Vibrate_L");
+            if (isRight) { tactsuitVr.StopLoop(tkLoopRight); tkLoopRight = -1; }
+            else { tactsuitVr.StopLoop(tkLoopLeft); tkLoopLeft = -1; }
         }
 
         private static bool IsLeft(Component input) => input != null && input.name.Contains("Left");
@@ -526,7 +528,9 @@ namespace IExpectYouToDie_bhaptics
             if (hand == Hand.Left) { changed = tkLeft != holding; tkLeft = holding; }
             else if (hand == Hand.Right) { changed = tkRight != holding; tkRight = holding; }
             if (changed) Debug($"Telekinesis {(holding ? "grab" : "release")} with {hand} hand");
-            if (changed && !holding) StopTelekinesis(hand == Hand.Right);
+            if (!changed) return;
+            if (holding) StartTelekinesis(hand == Hand.Right);
+            else StopTelekinesis(hand == Hand.Right);
         }
 
         [HarmonyPatch(typeof(VRHandTKState), "PickUpObject")]

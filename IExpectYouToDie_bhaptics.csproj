@@ -31,9 +31,6 @@
       <HintPath>F:\SteamLibrary\steamapps\common\I Expect You To Die\MelonLoader\Il2CppAssemblies\Assembly-CSharp.dll</HintPath>
       <Private>False</Private>
     </Reference>
-    <Reference Include="Bhaptics.Tact">
-      <HintPath>Bhaptics.Tact.dll</HintPath>
-    </Reference>
     <Reference Include="Il2CppInterop.Runtime">
       <HintPath>F:\SteamLibrary\steamapps\common\I Expect You To Die\MelonLoader\net6\Il2CppInterop.Runtime.dll</HintPath>
       <Private>False</Private>
@@ -62,7 +59,7 @@
 
   <Target Name="PostBuild" AfterTargets="PostBuildEvent">
     <ItemGroup>
-      <ModFiles Include="$(TargetPath);$(TargetDir)Bhaptics.Tact.dll" />
+      <ModFiles Include="$(TargetPath)" />
     </ItemGroup>
 
     <!-- 1. Copy the DLLs into the game's Mods folder -->

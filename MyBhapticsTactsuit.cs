@@ -19,10 +19,10 @@ namespace MyBhapticsTactsuit
 
         // Logging of every played event (can be switched off via MelonPreferences in the mod)
         public static bool LogEvents = true;
-        // Event keys registered in the bHaptics portal project, with their length in ms (null until loaded)
-        private static Dictionary<string, int> knownEvents = null;
-        // When each event we started will be finished. BhapticsSDK2.IsPlaying() can't be trusted with this
-        // SDK version (the native bool isn't marshalled correctly and comes back true almost always).
+        // Event lengths in ms as reported by the Player (only cached once known)
+        private static readonly Dictionary<string, int> eventMillis = new Dictionary<string, int>();
+        // When each event we started will be finished. The Player only reports an event as playing a
+        // moment after Play(), so this avoids re-triggering it every frame in between.
         private static readonly Dictionary<string, DateTime> playingUntil = new Dictionary<string, DateTime>();
         private const int DefaultDurationMillis = 1000;
         private static readonly HashSet<string> reportedMissing = new HashSet<string>();
@@ -48,7 +48,7 @@ namespace MyBhapticsTactsuit
             suitDisabled = res != 0;
             LOG("Starting HeartBeat and NeckTingle thread... " + res);
             if (suitDisabled) LOG("[ERROR] bHaptics initialization failed (" + res + "), events will not play.");
-            new Thread(LoadEventList) { IsBackground = true }.Start();
+            new Thread(CheckConnection) { IsBackground = true }.Start();
             Thread HeartBeatThread = new Thread(HeartBeatFunc);
             HeartBeatThread.Start();
         }
@@ -58,19 +58,31 @@ namespace MyBhapticsTactsuit
             MelonLogger.Msg(logStr);
         }
 
-        private void LoadEventList()
+        // Runs once in the background: logs SDK version, checks app ID / API key and the Player connection.
+        private void CheckConnection()
         {
             try
             {
-                var list = BhapticsSDK2.GetEventList();
-                var keys = new Dictionary<string, int>();
-                if (list != null) foreach (var e in list) if (e != null && e.key != null) keys[e.key.ToLower()] = e.durationMillis;
-                knownEvents = keys;
-                LOG($"Loaded {keys.Count} events from the bHaptics project.");
+                LOG("bHaptics native library version " + BhapticsSDK2.Version());
+
+                int status = BhapticsSDK2.CheckWorkspace();
+                switch (status)
+                {
+                    case 0:
+                    case 100: LOG("bHaptics workspace OK."); break;
+                    case 2: LOG("[ERROR] bHaptics: API key is invalid."); break;
+                    case 3: LOG("[ERROR] bHaptics: workspace / app ID is invalid."); break;
+                    case 4: LOG("[ERROR] bHaptics: workspace has not been deployed in the developer portal."); break;
+                    default: LOG("[WARNING] bHaptics: could not check the workspace (status " + status + ")."); break;
+                }
+
+                for (int i = 0; i < 30 && !BhapticsSDK2.IsConnected(); i++) Thread.Sleep(500);
+                if (BhapticsSDK2.IsConnected()) LOG("Connected to the bHaptics Player.");
+                else LOG("[WARNING] Not connected to the bHaptics Player after 15 s" + (BhapticsSDK2.IsPlayerRunning() ? "." : " (Player doesn't seem to be running)."));
             }
             catch (Exception e)
             {
-                LOG("[WARNING] Could not load the event list from bHaptics: " + e.Message);
+                LOG("[WARNING] bHaptics connection check failed: " + e.Message);
             }
         }
 
@@ -81,7 +93,7 @@ namespace MyBhapticsTactsuit
             string info = $"'{key}' (intensity {intensity:0.##}, duration {duration:0.##}"
                 + (angle != 0f || shift != 0f ? $", angle {angle:0}, shift {shift:0.##})" : ")");
 
-            if (knownEvents != null && !knownEvents.ContainsKey(key))
+            if (!HasEvent(key))
             {
                 lock (reportedMissing)
                 {
@@ -196,27 +208,59 @@ namespace MyBhapticsTactsuit
             HeartBeat_mrse.Reset();
         }
 
+        // Length of an event in ms, or 0 if the Player doesn't know it (yet)
+        private int LookupMillis(string key)
+        {
+            key = key.ToLower();
+            lock (eventMillis) if (eventMillis.TryGetValue(key, out int cached)) return cached;
+            int millis;
+            try { millis = BhapticsSDK2.GetEventTime(key); } catch { millis = 0; }
+            if (millis > 0) lock (eventMillis) eventMillis[key] = millis;
+            return millis;
+        }
+
         public bool HasEvent(string key)
         {
-            // as long as the list isn't loaded, assume the event exists
-            return knownEvents == null || knownEvents.ContainsKey(key.ToLower());
+            // as long as we're not connected, the Player can't tell us - assume the event exists
+            if (!BhapticsSDK2.IsConnected()) return true;
+            return LookupMillis(key) > 0;
         }
 
         public int DurationMillis(string key)
         {
-            if (knownEvents != null && knownEvents.TryGetValue(key.ToLower(), out int millis) && millis > 0) return millis;
-            return DefaultDurationMillis;
+            int millis = LookupMillis(key);
+            return millis > 0 ? millis : DefaultDurationMillis;
         }
 
-        // Tracked by the mod itself, see playingUntil.
-        // earlyMillis > 0 reports "not playing" slightly before the end, for gapless looping.
-        public bool IsPlaying(String effect, int earlyMillis = 0)
+        public bool IsPlaying(String effect)
         {
+            string key = effect.ToLower();
             lock (playingUntil)
             {
-                return playingUntil.TryGetValue(effect.ToLower(), out DateTime until)
-                    && DateTime.UtcNow.AddMilliseconds(earlyMillis) < until;
+                if (playingUntil.TryGetValue(key, out DateTime until) && DateTime.UtcNow < until) return true;
             }
+            try { return BhapticsSDK2.IsPlaying(key); } catch { return false; }
+        }
+
+        // Loops an event until StopLoop() is called with the returned request ID.
+        // The interval defaults to the event's own length, so it repeats without a gap.
+        public int PlayLoop(string key, float intensity = 1.0f, int interval = 0)
+        {
+            key = key.ToLower();
+            if (interval <= 0) interval = DurationMillis(key);
+            int id;
+            try { id = BhapticsSDK2.PlayLoop(key, intensity, 1.0f, 0f, 0f, interval); }
+            catch (Exception e) { LOG($"[ERROR] Looping '{key}' threw: {e.Message}"); return -1; }
+            if (id < 0) LOG($"[ERROR] Looping '{key}' failed, PlayLoop returned {id}");
+            else if (LogEvents) LOG($"Loop '{key}' (intensity {intensity:0.##}, every {interval} ms) -> request {id}");
+            return id;
+        }
+
+        public void StopLoop(int requestId)
+        {
+            if (requestId < 0) return;
+            try { BhapticsSDK2.Stop(requestId); } catch { }
+            if (LogEvents) LOG($"Stopped loop request {requestId}");
         }
 
         public void StopHapticFeedback(String effect)
