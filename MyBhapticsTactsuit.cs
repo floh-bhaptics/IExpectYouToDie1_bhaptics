@@ -77,7 +77,14 @@ namespace MyBhapticsTactsuit
                 }
 
                 for (int i = 0; i < 30 && !BhapticsSDK2.IsConnected(); i++) Thread.Sleep(500);
-                if (BhapticsSDK2.IsConnected()) LOG("Connected to the bHaptics Player.");
+                if (BhapticsSDK2.IsConnected())
+                {
+                    LOG("Connected to the bHaptics Player.");
+                    // The Player needs a moment after connecting until it knows the events - wait for that,
+                    // then play the startup heartbeat to show the mod is working.
+                    for (int i = 0; i < 25 && LookupMillis("heartbeat") <= 0; i++) Thread.Sleep(200);
+                    PlaybackHaptics("HeartBeat");
+                }
                 else LOG("[WARNING] Not connected to the bHaptics Player after 15 s" + (BhapticsSDK2.IsPlayerRunning() ? "." : " (Player doesn't seem to be running)."));
             }
             catch (Exception e)

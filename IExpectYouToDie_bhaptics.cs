@@ -77,8 +77,8 @@ namespace IExpectYouToDie_bhaptics
             logEvents = category.CreateEntry("LogHapticEvents", true, "Log every played bHaptics event and what triggered it");
             TactsuitVR.LogEvents = logEvents.Value;
 
+            // the startup heartbeat is played by TactsuitVR as soon as the bHaptics Player is connected
             tactsuitVr = new TactsuitVR();
-            tactsuitVr.PlaybackHaptics("HeartBeat");
             ApplyPatches();
         }
 
