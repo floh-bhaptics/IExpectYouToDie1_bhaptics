@@ -32,7 +32,9 @@ using Il2CppSchellGames.Spectre.Assets.Scripts.Interactables.SpaceLevel;
 using Il2CppSchellGames.Spectre.Assets.Scripts.Levels;
 using Il2CppSG.GlobalEvents;
 
-[assembly: MelonInfo(typeof(IExpectYouToDie_bhaptics.IExpectYouToDie_bhaptics), "IExpectYouToDie_bhaptics", "1.0.0", "Florian Fahrenberger")]
+[assembly: MelonInfo(typeof(IExpectYouToDie_bhaptics.IExpectYouToDie_bhaptics), "IExpectYouToDie_bhaptics", IExpectYouToDie_bhaptics.IExpectYouToDie_bhaptics.ModVersion, "Florian Fahrenberger")]
+[assembly: AssemblyVersion(IExpectYouToDie_bhaptics.IExpectYouToDie_bhaptics.ModVersion)]
+[assembly: AssemblyFileVersion(IExpectYouToDie_bhaptics.IExpectYouToDie_bhaptics.ModVersion)]
 [assembly: MelonGame("Schell Games", "IEYTD")]
 // Patches are applied one by one in OnInitializeMelon, so a single missing method
 // (game update) doesn't take all the other effects down with it.
@@ -45,6 +47,8 @@ namespace IExpectYouToDie_bhaptics
 {
     public class IExpectYouToDie_bhaptics : MelonMod
     {
+        public const string ModVersion = "1.0.0";
+
         public static TactsuitVR tactsuitVr;
 
         // What each hand is currently / was last holding (GameObject names)
@@ -74,7 +78,7 @@ namespace IExpectYouToDie_bhaptics
         public override void OnInitializeMelon()
         {
             var category = MelonPreferences.CreateCategory("IExpectYouToDie_bhaptics");
-            logEvents = category.CreateEntry("LogHapticEvents", true, "Log every played bHaptics event and what triggered it");
+            logEvents = category.CreateEntry("LogHapticEvents", false, "Log every played bHaptics event and what triggered it (for debugging)");
             TactsuitVR.LogEvents = logEvents.Value;
 
             // the startup heartbeat is played by TactsuitVR as soon as the bHaptics Player is connected

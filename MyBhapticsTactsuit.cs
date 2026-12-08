@@ -18,7 +18,7 @@ namespace MyBhapticsTactsuit
         private static ManualResetEvent HeartBeat_mrse = new ManualResetEvent(false);
 
         // Logging of every played event (can be switched off via MelonPreferences in the mod)
-        public static bool LogEvents = true;
+        public static bool LogEvents = false;
         // Event lengths in ms as reported by the Player (only cached once known)
         private static readonly Dictionary<string, int> eventMillis = new Dictionary<string, int>();
         // When each event we started will be finished. The Player only reports an event as playing a
