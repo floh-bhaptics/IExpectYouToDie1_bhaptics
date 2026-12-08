@@ -10,6 +10,7 @@ using UnityEngine.Events;
 using Il2CppInterop.Runtime;
 
 using Il2CppSchellGames.Spectre.Assets.Scripts.InputManagement;
+using Il2CppSchellGames.Spectre.Assets.Scripts.InputManagement.VRHandInputStates;
 using Il2CppSchellGames.Spectre.Assets.Scripts.Interactables;
 using Il2CppSchellGames.Spectre.Assets.Scripts.Interactables.Player;
 using Il2CppSchellGames.Spectre.Assets.Scripts.Interactables.Player.States;
@@ -57,8 +58,18 @@ namespace IExpectYouToDie_bhaptics
         private static readonly System.Random random = new System.Random();
         private static bool carMoving = false;
 
+        // Hands currently holding something via telekinesis
+        private static bool tkLeft = false;
+        private static bool tkRight = false;
+
+        private static MelonPreferences_Entry<bool> logEvents;
+
         public override void OnInitializeMelon()
         {
+            var category = MelonPreferences.CreateCategory("IExpectYouToDie_bhaptics");
+            logEvents = category.CreateEntry("LogHapticEvents", true, "Log every played bHaptics event and what triggered it");
+            TactsuitVR.LogEvents = logEvents.Value;
+
             tactsuitVr = new TactsuitVR();
             tactsuitVr.PlaybackHaptics("HeartBeat");
             ApplyPatches();
@@ -88,11 +99,14 @@ namespace IExpectYouToDie_bhaptics
         {
             ProcessDamageHaptics();
             if (carMoving) PlayIfNotPlaying("Driving");
+            if (tkLeft) PlayTelekinesis(false);
+            if (tkRight) PlayTelekinesis(true);
         }
 
         public override void OnSceneWasInitialized(int buildIndex, string sceneName)
         {
             carMoving = false;
+            tkLeft = tkRight = false;
             damageRepeats.Clear();
             tactsuitVr.StopThreads();
 
@@ -101,10 +115,38 @@ namespace IExpectYouToDie_bhaptics
 
         #region Helpers
 
+        // Log what triggered something (hook fired, filtered out, ...), only when logging is enabled
+        public static void Debug(string msg)
+        {
+            if (TactsuitVR.LogEvents) MelonLogger.Msg("[hook] " + msg);
+        }
+
         private static void PlayIfNotPlaying(string key, float intensity = 1.0f, float duration = 1.0f)
         {
             if (tactsuitVr.IsPlaying(key)) return;
             tactsuitVr.PlaybackHaptics(key, intensity, duration);
+        }
+
+        // Looped while a hand holds something via telekinesis. Uses Telekinesis_L/_R if they exist
+        // in the bHaptics project, otherwise Trev's arm vibration at low intensity.
+        private static void PlayTelekinesis(bool isRight)
+        {
+            string key = isRight ? "Telekinesis_R" : "Telekinesis_L";
+            float intensity = 1.0f;
+            if (!tactsuitVr.HasEvent(key))
+            {
+                key = isRight ? "Vibrate_R" : "Vibrate_L";
+                intensity = 0.4f;
+            }
+            // re-trigger shortly before the pattern ends, so the loop has no gap
+            if (tactsuitVr.IsPlaying(key, 50)) return;
+            tactsuitVr.PlaybackHaptics(key, intensity);
+        }
+
+        private static void StopTelekinesis(bool isRight)
+        {
+            tactsuitVr.StopHapticFeedback(isRight ? "Telekinesis_R" : "Telekinesis_L");
+            tactsuitVr.StopHapticFeedback(isRight ? "Vibrate_R" : "Vibrate_L");
         }
 
         private static bool IsLeft(Component input) => input != null && input.name.Contains("Left");
@@ -216,7 +258,11 @@ namespace IExpectYouToDie_bhaptics
         private static void GunFire(GunState gun, VRInput vrInput)
         {
             // Use() is also called on an empty gun or mid-animation, so only count real shots
-            if (gun.animationComponent.isPlaying || gun.currentAmmo <= 0) return;
+            if (gun.animationComponent.isPlaying || gun.currentAmmo <= 0)
+            {
+                Debug($"Gun Use() ignored (animation playing: {gun.animationComponent.isPlaying}, ammo: {gun.currentAmmo})");
+                return;
+            }
             tactsuitVr.PlaybackHaptics(IsLeft(vrInput) ? "Pistol_small_L" : "Pistol_small_R");
         }
 
@@ -298,7 +344,11 @@ namespace IExpectYouToDie_bhaptics
             [HarmonyPostfix]
             public static void Postfix(PlayerDamageData killingBlow)
             {
-                if (killingBlow != null) damageRepeats[killingBlow.deathText] = 0;
+                if (killingBlow != null)
+                {
+                    damageRepeats.Remove(killingBlow.name);
+                    Debug($"Player died: {DamageDescription(killingBlow)}");
+                }
                 carMoving = false;
                 tactsuitVr.StopThreads();
             }
@@ -325,30 +375,75 @@ namespace IExpectYouToDie_bhaptics
 
         #region Generic: Damage over time (polled, like Trev did)
 
+        // The game now has localized death texts (deathTextKey), so deathText alone may not match
+        // Trev's English strings anymore. Match on deathText, the text key name and the asset name.
+        private static string DamageDescription(PlayerDamageData data)
+        {
+            string key = "";
+            try { if (data.deathTextKey != null) key = data.deathTextKey.name; } catch { }
+            return $"name '{data.name}', deathText '{data.deathText}', textKey '{key}'";
+        }
+
+        private static string DamageCategory(PlayerDamageData data)
+        {
+            string text = DamageDescription(data).ToLower();
+            if (text.Contains("electr")) return "Electrocution";
+            if (text.Contains("radioactiv") || text.Contains("radiation")) return "Radioactivity";
+            if (text.Contains("drown") || text.Contains("suffoc")) return "Suffocation";
+            if (text.Contains("bee")) return "Bees";
+            if (text.Contains("fire") || text.Contains("burn")) return "Fire";
+            if (text.Contains("neurotoxin") || text.Contains("virus") || text.Contains("poison") || text.Contains("gas") || text.Contains("toxic")) return "Gas";
+            if (text.Contains("guard") || text.Contains("laser") || text.Contains("impale")) return "HeadDamage";
+            if (text.Contains("armored") || text.Contains("plane") || text.Contains("shot")) return "Shot";
+            if (text.Contains("explo") || text.Contains("destruct") || text.Contains("void")) return "Explosion";
+            return "Unknown";
+        }
+
+        [HarmonyPatch(typeof(PlayerEntity), "ApplyDamageEffect")]
+        public class bhaptics_ApplyDamageEffect
+        {
+            [HarmonyPostfix]
+            public static void Postfix(PlayerDamageData effect)
+            {
+                if (effect == null) return;
+                Debug($"Damage effect applied: {DamageDescription(effect)} -> category {DamageCategory(effect)}");
+            }
+        }
+
+        [HarmonyPatch(typeof(PlayerEntity), "RemoveDamageEffect")]
+        public class bhaptics_RemoveDamageEffect
+        {
+            [HarmonyPostfix]
+            public static void Postfix(PlayerDamageData effect)
+            {
+                if (effect == null) return;
+                damageRepeats.Remove(effect.name);
+                Debug($"Damage effect removed: {DamageDescription(effect)}");
+            }
+        }
+
         private static void ProcessDamageHaptics()
         {
             PlayerDamageData data;
             try
             {
-                data = LevelManager.Instance.playerEntity.DamageEffects[0];
+                var effects = LevelManager.Instance?.playerEntity?.DamageEffects;
+                if (effects == null || effects.Count == 0) return;
+                data = effects[0];
             }
             catch { return; }
             if (!data) return;
 
-            string deathText = data.deathText;
-            damageRepeats.TryGetValue(deathText, out int repeats);
-            damageRepeats[deathText] = ++repeats;
+            string id = data.name;
+            damageRepeats.TryGetValue(id, out int repeats);
+            damageRepeats[id] = ++repeats;
 
-            switch (deathText)
+            switch (DamageCategory(data))
             {
-                case "Hostile Guard":
-                case "Laser Blast":
-                case "Impaled":
+                case "HeadDamage":
                     PlayIfNotPlaying("HeadVibrate");
                     break;
-                case "Neurotoxin":
-                case "Virus Outbreak":
-                case "Poison Gas":
+                case "Gas":
                     if (repeats < 5) break;
                     if (!AnyVariantPlaying("Cough"))
                     {
@@ -357,15 +452,12 @@ namespace IExpectYouToDie_bhaptics
                     }
                     PlayIfNotPlaying("HeartbeatFast");
                     break;
-                case "Armored Car":
-                case "Shot by Plane":
-                    PlayRandom("HeadShot");
+                case "Shot":
+                    PlayRandom("HeadShot", true);
                     break;
                 case "Bees":
                     if (repeats == 1) MelonCoroutines.Start(BeeStingDeath());
                     break;
-                case "Self Destruct":
-                case "Void of Space":
                 case "Explosion":
                     if (repeats == 1) Explode(null);
                     break;
@@ -376,7 +468,6 @@ namespace IExpectYouToDie_bhaptics
                     PlayRandom("Radioactivity", true);
                     PlayIfNotPlaying("HeartbeatFast");
                     break;
-                case "Drowned":
                 case "Suffocation":
                     if (repeats == 1) MelonCoroutines.Start(DoSuffocation(data.damageRate));
                     break;
@@ -384,6 +475,9 @@ namespace IExpectYouToDie_bhaptics
                     if (repeats == 1) Explode(null);
                     PlayRandom("Fire", true);
                     PlayIfNotPlaying("HeartbeatFast");
+                    break;
+                default:
+                    if (repeats == 1) Debug($"No haptics mapped for damage effect: {DamageDescription(data)}");
                     break;
             }
         }
@@ -416,6 +510,44 @@ namespace IExpectYouToDie_bhaptics
             yield return new WaitForSeconds(0.1f);
             while (tactsuitVr.IsPlaying("Electrocution_R")) yield return new WaitForSeconds(0.01f);
             tactsuitVr.PlaybackHaptics("Electrocution_Vest", 0.75f);
+        }
+
+        #endregion
+
+        #region Telekinesis
+
+        // While a hand holds an object via telekinesis, its arm vibrates softly (see OnUpdate).
+        // Trev had started this as well, but never hooked it up.
+        private static void SetTK(VRHandState state, bool holding)
+        {
+            Hand hand;
+            try { hand = state._vrHandInput.PlayerHand; } catch { return; }
+            bool changed = false;
+            if (hand == Hand.Left) { changed = tkLeft != holding; tkLeft = holding; }
+            else if (hand == Hand.Right) { changed = tkRight != holding; tkRight = holding; }
+            if (changed) Debug($"Telekinesis {(holding ? "grab" : "release")} with {hand} hand");
+            if (changed && !holding) StopTelekinesis(hand == Hand.Right);
+        }
+
+        [HarmonyPatch(typeof(VRHandTKState), "PickUpObject")]
+        public class bhaptics_TKPickUp
+        {
+            [HarmonyPostfix]
+            public static void Postfix(VRHandTKState __instance) => SetTK(__instance, true);
+        }
+
+        [HarmonyPatch(typeof(VRHandTKState), "DropObject")]
+        public class bhaptics_TKDrop
+        {
+            [HarmonyPostfix]
+            public static void Postfix(VRHandTKState __instance) => SetTK(__instance, false);
+        }
+
+        [HarmonyPatch(typeof(VRHandTKState), "OnExit")]
+        public class bhaptics_TKExit
+        {
+            [HarmonyPostfix]
+            public static void Postfix(VRHandTKState __instance) => SetTK(__instance, false);
         }
 
         #endregion
