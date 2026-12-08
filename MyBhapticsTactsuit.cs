@@ -87,7 +87,7 @@ namespace MyBhapticsTactsuit
         }
 
         // All playback goes through here, so every event gets logged with its result.
-        private int PlayEvent(string key, float intensity, float duration, float angle, float shift)
+        private int PlayEvent(string key, float intensity, float duration, float angle, float shift, bool log = true)
         {
             key = key.ToLower();
             string info = $"'{key}' (intensity {intensity:0.##}, duration {duration:0.##}"
@@ -119,14 +119,15 @@ namespace MyBhapticsTactsuit
             }
 
             if (id < 0) LOG($"[ERROR] Playing {info} failed, Play returned {id}" + (suitDisabled ? " (SDK not initialized)" : ""));
-            else if (LogEvents) LOG($"Play {info} -> request {id}");
+            else if (LogEvents && log) LOG($"Play {info} -> request {id}");
             return id;
         }
 
 
-        public void PlaybackHaptics(String key, float intensity = 1.0f, float duration = 1.0f)
+        // log = false for effects re-triggered in a loop, so they don't flood the log
+        public void PlaybackHaptics(String key, float intensity = 1.0f, float duration = 1.0f, bool log = true)
         {
-            PlayEvent(key, intensity, duration, 0f, 0f);
+            PlayEvent(key, intensity, duration, 0f, 0f, log);
         }
 
         public void PlayBackHit(String key, float xzAngle, float yShift)
@@ -230,6 +231,16 @@ namespace MyBhapticsTactsuit
         {
             int millis = LookupMillis(key);
             return millis > 0 ? millis : DefaultDurationMillis;
+        }
+
+        // Only the mod's own timer. earlyMillis > 0 reports "done" slightly before the end, for gapless loops.
+        public bool IsPlayingTimed(String effect, int earlyMillis = 0)
+        {
+            lock (playingUntil)
+            {
+                return playingUntil.TryGetValue(effect.ToLower(), out DateTime until)
+                    && DateTime.UtcNow.AddMilliseconds(earlyMillis) < until;
+            }
         }
 
         public bool IsPlaying(String effect)

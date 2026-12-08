@@ -58,11 +58,16 @@ namespace IExpectYouToDie_bhaptics
         private static readonly System.Random random = new System.Random();
         private static bool carMoving = false;
 
-        // Hands currently holding something via telekinesis, with the request ID of their haptic loop
+        // The two hand inputs (captured from the grab hooks) and whether each holds something via telekinesis
+        private static VRHandInput leftHandInput = null;
+        private static VRHandInput rightHandInput = null;
         private static bool tkLeft = false;
         private static bool tkRight = false;
-        private static int tkLoopLeft = -1;
-        private static int tkLoopRight = -1;
+
+        private static DateTime nextHandSearch = DateTime.MinValue;
+
+        // Gas: next time a cough may play
+        private static DateTime nextCough = DateTime.MinValue;
 
         private static MelonPreferences_Entry<bool> logEvents;
 
@@ -101,14 +106,18 @@ namespace IExpectYouToDie_bhaptics
         {
             ProcessDamageHaptics();
             if (carMoving) PlayIfNotPlaying("Driving");
+            FindHands();
+            UpdateTelekinesis(false);
+            UpdateTelekinesis(true);
         }
 
         public override void OnSceneWasInitialized(int buildIndex, string sceneName)
         {
             carMoving = false;
+            if (tkLeft) StopTelekinesis(false);
+            if (tkRight) StopTelekinesis(true);
             tkLeft = tkRight = false;
-            StopTelekinesis(false);
-            StopTelekinesis(true);
+            leftHandInput = rightHandInput = null;
             damageRepeats.Clear();
             tactsuitVr.StopThreads();
 
@@ -129,26 +138,92 @@ namespace IExpectYouToDie_bhaptics
             tactsuitVr.PlaybackHaptics(key, intensity, duration);
         }
 
-        // Looped while a hand holds something via telekinesis. Uses Telekinesis_L/_R if they exist
-        // in the bHaptics project, otherwise Trev's arm vibration at low intensity.
-        private static void StartTelekinesis(bool isRight)
+        // Telekinesis: checked every frame instead of relying on single hooks, because a hand can get into
+        // TK mode in several ways (grab at a distance, or push a held item away) and the TK state's own
+        // pick-up/drop calls don't cover all of them.
+        private static void RememberHand(VRHandInput hand)
         {
-            StopTelekinesis(isRight);
-            string key = isRight ? "Telekinesis_R" : "Telekinesis_L";
-            float intensity = 1.0f;
-            if (!tactsuitVr.HasEvent(key))
+            if (hand == null) return;
+            if (hand.PlayerHand == Hand.Left) leftHandInput = hand;
+            else if (hand.PlayerHand == Hand.Right) rightHandInput = hand;
+        }
+
+        // Fallback if no grab hook has fired yet: look for the hand inputs in the scene (at most once a second)
+        private static void FindHands()
+        {
+            if (leftHandInput != null && rightHandInput != null) return;
+            if (DateTime.UtcNow < nextHandSearch) return;
+            nextHandSearch = DateTime.UtcNow.AddSeconds(1);
+            try
             {
-                key = isRight ? "Vibrate_R" : "Vibrate_L";
-                intensity = 0.4f;
+                foreach (var hand in UnityEngine.Object.FindObjectsOfType<VRHandInput>()) RememberHand(hand);
             }
-            int id = tactsuitVr.PlayLoop(key, intensity);
-            if (isRight) tkLoopRight = id; else tkLoopLeft = id;
+            catch { }
+        }
+
+        private static bool IsHoldingWithTK(VRHandInput hand, out string details)
+        {
+            details = "";
+            if (hand == null || !hand) return false;
+            bool picked = hand.objectPicked;
+            bool localGrab = hand.isInLocalGrab;
+            bool tkState = false;
+            try
+            {
+                var state = hand.GetCurrentState();
+                tkState = state != null && state.TryCast<VRHandTKState>() != null;
+            }
+            catch { }
+            details = $"objectPicked {picked}, isInLocalGrab {localGrab}, TK state {tkState}";
+            return picked && tkState && !localGrab;
+        }
+
+        private static void UpdateTelekinesis(bool isRight)
+        {
+            VRHandInput hand = isRight ? rightHandInput : leftHandInput;
+            bool holding;
+            string details;
+            try { holding = IsHoldingWithTK(hand, out details); }
+            catch
+            {
+                // hand object went away (scene change)
+                if (isRight) rightHandInput = null; else leftHandInput = null;
+                holding = false;
+                details = "hand lost";
+            }
+
+            bool wasHolding = isRight ? tkRight : tkLeft;
+            if (holding != wasHolding)
+            {
+                if (isRight) tkRight = holding; else tkLeft = holding;
+                Debug($"Telekinesis {(holding ? "start" : "stop")} with {(isRight ? "right" : "left")} hand ({details})");
+                if (!holding) StopTelekinesis(isRight);
+            }
+            if (holding) PlayTelekinesis(isRight);
+        }
+
+        // Uses Telekinesis_L/_R if they exist in the bHaptics project, otherwise Trev's arm vibration at low intensity.
+        private static string TelekinesisKey(bool isRight, out float intensity)
+        {
+            intensity = 1.0f;
+            string key = isRight ? "Telekinesis_R" : "Telekinesis_L";
+            if (tactsuitVr.HasEvent(key)) return key;
+            intensity = 0.4f;
+            return isRight ? "Vibrate_R" : "Vibrate_L";
+        }
+
+        private static void PlayTelekinesis(bool isRight)
+        {
+            string key = TelekinesisKey(isRight, out float intensity);
+            // re-trigger shortly before the pattern ends, so the loop has no gap
+            if (tactsuitVr.IsPlayingTimed(key, 30)) return;
+            tactsuitVr.PlaybackHaptics(key, intensity, 1.0f, false);
         }
 
         private static void StopTelekinesis(bool isRight)
         {
-            if (isRight) { tactsuitVr.StopLoop(tkLoopRight); tkLoopRight = -1; }
-            else { tactsuitVr.StopLoop(tkLoopLeft); tkLoopLeft = -1; }
+            tactsuitVr.StopHapticFeedback(isRight ? "Telekinesis_R" : "Telekinesis_L");
+            tactsuitVr.StopHapticFeedback(isRight ? "Vibrate_R" : "Vibrate_L");
         }
 
         private static bool IsLeft(Component input) => input != null && input.name.Contains("Left");
@@ -213,6 +288,7 @@ namespace IExpectYouToDie_bhaptics
             [HarmonyPrefix]
             public static void Prefix(VRHandInput __instance, AttachEntity entity)
             {
+                RememberHand(__instance);
                 if (entity == null) return;
                 if (__instance.PlayerHand == Hand.Left) { lastLeftHandObject = leftHandObject; leftHandObject = entity.name; }
                 else if (__instance.PlayerHand == Hand.Right) { lastRightHandObject = rightHandObject; rightHandObject = entity.name; }
@@ -225,6 +301,7 @@ namespace IExpectYouToDie_bhaptics
             [HarmonyPrefix]
             public static void Prefix(VRHandInput __instance)
             {
+                RememberHand(__instance);
                 if (__instance.PlayerHand == Hand.Left) { lastLeftHandObject = leftHandObject; leftHandObject = ""; }
                 else if (__instance.PlayerHand == Hand.Right) { lastRightHandObject = rightHandObject; rightHandObject = ""; }
             }
@@ -236,6 +313,7 @@ namespace IExpectYouToDie_bhaptics
             [HarmonyPrefix]
             public static void Prefix(VRHandInput __instance, PickUpEntity entity)
             {
+                RememberHand(__instance);
                 if (entity == null) return;
                 if (__instance.PlayerHand == Hand.Left) leftHandObject = entity.name;
                 else if (__instance.PlayerHand == Hand.Right) rightHandObject = entity.name;
@@ -248,6 +326,7 @@ namespace IExpectYouToDie_bhaptics
             [HarmonyPrefix]
             public static void Prefix(VRHandInput __instance)
             {
+                RememberHand(__instance);
                 if (__instance.PlayerHand == Hand.Left) leftHandObject = "";
                 else if (__instance.PlayerHand == Hand.Right) rightHandObject = "";
             }
@@ -447,10 +526,12 @@ namespace IExpectYouToDie_bhaptics
                     break;
                 case "Gas":
                     if (repeats < 5) break;
-                    if (!AnyVariantPlaying("Cough"))
+                    // Pace the coughs instead of playing one right after the other
+                    if (DateTime.UtcNow >= nextCough && !AnyVariantPlaying("Cough"))
                     {
                         PlayRandom("Cough");
                         tactsuitVr.PlaybackHaptics("CoughHead_1");
+                        nextCough = DateTime.UtcNow.AddMilliseconds(random.Next(2500, 5000));
                     }
                     PlayIfNotPlaying("HeartbeatFast");
                     break;
@@ -516,45 +597,7 @@ namespace IExpectYouToDie_bhaptics
 
         #endregion
 
-        #region Telekinesis
 
-        // While a hand holds an object via telekinesis, its arm vibrates softly (see OnUpdate).
-        // Trev had started this as well, but never hooked it up.
-        private static void SetTK(VRHandState state, bool holding)
-        {
-            Hand hand;
-            try { hand = state._vrHandInput.PlayerHand; } catch { return; }
-            bool changed = false;
-            if (hand == Hand.Left) { changed = tkLeft != holding; tkLeft = holding; }
-            else if (hand == Hand.Right) { changed = tkRight != holding; tkRight = holding; }
-            if (changed) Debug($"Telekinesis {(holding ? "grab" : "release")} with {hand} hand");
-            if (!changed) return;
-            if (holding) StartTelekinesis(hand == Hand.Right);
-            else StopTelekinesis(hand == Hand.Right);
-        }
-
-        [HarmonyPatch(typeof(VRHandTKState), "PickUpObject")]
-        public class bhaptics_TKPickUp
-        {
-            [HarmonyPostfix]
-            public static void Postfix(VRHandTKState __instance) => SetTK(__instance, true);
-        }
-
-        [HarmonyPatch(typeof(VRHandTKState), "DropObject")]
-        public class bhaptics_TKDrop
-        {
-            [HarmonyPostfix]
-            public static void Postfix(VRHandTKState __instance) => SetTK(__instance, false);
-        }
-
-        [HarmonyPatch(typeof(VRHandTKState), "OnExit")]
-        public class bhaptics_TKExit
-        {
-            [HarmonyPostfix]
-            public static void Postfix(VRHandTKState __instance) => SetTK(__instance, false);
-        }
-
-        #endregion
 
         #region Friendly Skies (car level)
 
