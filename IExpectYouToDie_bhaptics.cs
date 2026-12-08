@@ -112,12 +112,37 @@ namespace IExpectYouToDie_bhaptics
         private static void ArmVibrate(bool isRight, float intensity = 1.0f)
             => tactsuitVr.PlaybackHaptics(isRight ? "Vibrate_R" : "Vibrate_L", intensity);
 
-        private static void RandomHit(string key, float intensity = 1.0f)
+        // Like Trev's mod: pick a random pattern out of a numbered group (Prefix_1 .. Prefix_n).
+        private static readonly Dictionary<string, string[]> variants = new Dictionary<string, string[]>
         {
-            // stands in for Trev's "random clip out of several" — same pattern, random position on the vest
-            float angle = (float)random.NextDouble() * 360f;
-            float shift = (float)random.NextDouble() - 0.5f;
-            tactsuitVr.PlayBackHit(key, angle, shift);
+            { "Cough", new string[] { "Cough_1", "Cough_2" } },
+            { "HeadShot", new string[] { "HeadShot_1", "HeadShot_2", "HeadShot_3", "HeadShot_4" } },
+            { "BeeSting", new string[] { "BeeSting_1", "BeeSting_2", "BeeSting_3", "BeeSting_4", "BeeSting_5", "BeeSting_6", "BeeSting_7", "BeeSting_8", "BeeSting_9", "BeeSting_10", "BeeSting_11", "BeeSting_12", "BeeSting_13", "BeeSting_14", "BeeSting_15", "BeeSting_16", "BeeSting_17", "BeeSting_18", "BeeSting_19", "BeeSting_20" } },
+            { "Radioactivity", new string[] { "Radioactivity_1", "Radioactivity_2", "Radioactivity_3", "Radioactivity_4", "Radioactivity_5", "Radioactivity_6", "Radioactivity_7", "Radioactivity_8" } },
+            { "Fire", new string[] { "Fire_1", "Fire_2" } },
+        };
+
+        private static string RandomVariant(string prefix)
+        {
+            if (variants.TryGetValue(prefix, out string[] names) && names.Length > 0)
+                return names[random.Next(names.Length)];
+            return prefix;
+        }
+
+        private static bool AnyVariantPlaying(string prefix)
+        {
+            if (variants.TryGetValue(prefix, out string[] names) && names.Length > 0)
+            {
+                foreach (string name in names) if (tactsuitVr.IsPlaying(name)) return true;
+                return false;
+            }
+            return tactsuitVr.IsPlaying(prefix);
+        }
+
+        private static void PlayRandom(string prefix, bool onlyIfNonePlaying = false, float intensity = 1.0f)
+        {
+            if (onlyIfNonePlaying && AnyVariantPlaying(prefix)) return;
+            tactsuitVr.PlaybackHaptics(RandomVariant(prefix), intensity);
         }
 
         public static void Explode(Explosive explosiveProperty, bool ambient = false, bool headAndArms = true)
@@ -125,7 +150,7 @@ namespace IExpectYouToDie_bhaptics
             // stun grenades are handled by the Stun hook
             if (explosiveProperty != null && explosiveProperty.stun) return;
 
-            tactsuitVr.PlaybackHaptics(ambient ? "AmbientExplosion" : "Explosion");
+            tactsuitVr.PlaybackHaptics(ambient ? "AmbientExplosion" : "StunGrenade");
             if (headAndArms)
             {
                 float intensity = ambient ? 0.5f : 1.0f;
@@ -192,7 +217,7 @@ namespace IExpectYouToDie_bhaptics
         {
             // Use() is also called on an empty gun or mid-animation, so only count real shots
             if (gun.animationComponent.isPlaying || gun.currentAmmo <= 0) return;
-            tactsuitVr.GunRecoil(!IsLeft(vrInput));
+            tactsuitVr.PlaybackHaptics(IsLeft(vrInput) ? "Pistol_small_L" : "Pistol_small_R");
         }
 
         [HarmonyPatch(typeof(HandGunState), "Use")]
@@ -325,12 +350,16 @@ namespace IExpectYouToDie_bhaptics
                 case "Virus Outbreak":
                 case "Poison Gas":
                     if (repeats < 5) break;
-                    PlayIfNotPlaying("Cough");
-                    PlayIfNotPlaying("HeartBeatFast");
+                    if (!AnyVariantPlaying("Cough"))
+                    {
+                        PlayRandom("Cough");
+                        tactsuitVr.PlaybackHaptics("CoughHead_1");
+                    }
+                    PlayIfNotPlaying("HeartbeatFast");
                     break;
                 case "Armored Car":
                 case "Shot by Plane":
-                    if (!tactsuitVr.IsPlaying("BulletHit")) RandomHit("BulletHit");
+                    PlayRandom("HeadShot");
                     break;
                 case "Bees":
                     if (repeats == 1) MelonCoroutines.Start(BeeStingDeath());
@@ -344,8 +373,8 @@ namespace IExpectYouToDie_bhaptics
                     if (repeats == 1) MelonCoroutines.Start(DoElectrocution());
                     break;
                 case "Radioactivity":
-                    PlayIfNotPlaying("Radioactivity");
-                    PlayIfNotPlaying("HeartBeatFast");
+                    PlayRandom("Radioactivity", true);
+                    PlayIfNotPlaying("HeartbeatFast");
                     break;
                 case "Drowned":
                 case "Suffocation":
@@ -353,8 +382,8 @@ namespace IExpectYouToDie_bhaptics
                     break;
                 case "Fire":
                     if (repeats == 1) Explode(null);
-                    PlayIfNotPlaying("Fire");
-                    PlayIfNotPlaying("HeartBeatFast");
+                    PlayRandom("Fire", true);
+                    PlayIfNotPlaying("HeartbeatFast");
                     break;
             }
         }
@@ -375,7 +404,7 @@ namespace IExpectYouToDie_bhaptics
             yield return new WaitForSeconds(3f);
             for (int i = 0; i < 175; i++)
             {
-                RandomHit("BeeSting");
+                PlayRandom("BeeSting");
                 yield return new WaitForSeconds(0.05f);
             }
         }
@@ -424,14 +453,14 @@ namespace IExpectYouToDie_bhaptics
             public static void Postfix() => Explode(null);
         }
 
-        [HarmonyPatch(typeof(GasPedal), "TurnOn")]
+        [HarmonyPatch(typeof(GasPedalActiveState), "TurnOn")]
         public class bhaptics_GasPedalOn
         {
             [HarmonyPostfix]
             public static void Postfix() => carMoving = true;
         }
 
-        [HarmonyPatch(typeof(GasPedal), "TurnOff")]
+        [HarmonyPatch(typeof(GasPedalActiveState), "TurnOff")]
         public class bhaptics_GasPedalOff
         {
             [HarmonyPostfix]
